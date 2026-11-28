@@ -82,6 +82,35 @@ describe('semester performance calculations', () => {
     })
   })
 
+  it('uses different future semester credits for target and maximum possible CGPA', () => {
+    const completed = [result(1, 8, 20)]
+    const target = calculateRequiredSGPA(
+      completed,
+      7,
+      8.5,
+      'credit_weighted',
+      10,
+      undefined,
+      2,
+      { 7: 10, 8: 30 },
+    )
+    expect(target).toMatchObject({
+      requiredSGPA: 8.75,
+      possible: true,
+      maximumPossibleCGPA: 9.33,
+    })
+    expect(calculateRequiredSGPA(
+      completed,
+      7,
+      9.5,
+      'credit_weighted',
+      10,
+      undefined,
+      2,
+      { 7: 10, 8: 30 },
+    )).toMatchObject({ possible: false, maximumPossibleCGPA: 9.33 })
+  })
+
   it('includes the current and future semesters as remaining', () => {
     expect(remainingSemesterNumbers(3, [result(3, 8, 20, 'current'), result(4, 9, 20)]))
       .toEqual([3, 5, 6, 7, 8])

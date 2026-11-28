@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { db } from './database'
 import { loadDashboardData } from './dashboard'
 import { saveSubjectMarkingScheme } from './markingSchemes'
+import { assignUniversityConfigurationToSubject, saveUniversityGradingConfiguration } from './universityGradingRepository'
+import { createInitialUniversityConfiguration } from './universityGrading'
 
 afterEach(async () => {
   await db.transaction('rw', db.tables, async () => {
@@ -200,5 +202,123 @@ describe('dashboard aggregation', () => {
     const dashboard = await loadDashboardData(new Date('2026-11-25T12:00:00'))
     expect(dashboard.marksSummary[0]?.percentage).toBe(77)
     expect(dashboard.currentSGPA).toBe(9)
+  })
+
+  it('uses an assigned university profile to calculate dashboard marks and SGPA', async () => {
+    await db.semesters.add({
+      id: 'semester-profile',
+      name: 'Profile semester',
+      startDate: '2026-07-01',
+      endDate: '2026-12-31',
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+    })
+    await db.subjects.add({
+      id: 'subject-profile',
+      semesterId: 'semester-profile',
+      name: 'Profile subject',
+      code: 'PRO101',
+      facultyName: '',
+      credits: 3,
+      kind: 'theory',
+      attendanceTarget: 75,
+      color: '#4f46e5',
+      archived: false,
+      createdAt: '',
+      updatedAt: '',
+    })
+    const config = createInitialUniversityConfiguration({
+      id: 'profile-1',
+      name: 'Editable rules',
+      universityName: 'Example University',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    config.components = config.components.map((component) =>
+      component.id === 'internal' ? { ...component, maximumMarks: 100 } : component,
+    )
+    config.gradeBoundaries = [
+      { minPercentage: 80, gradePoint: 9, label: 'A', pass: true },
+      { minPercentage: 0, gradePoint: 0, label: 'F', pass: false },
+    ]
+    const saved = await saveUniversityGradingConfiguration(config)
+    await assignUniversityConfigurationToSubject('subject-profile', saved.id)
+    await db.assessments.bulkAdd([
+      { id: 'pro-i1', subjectId: 'subject-profile', name: 'I1', type: 'other', category: 'internal', maxMarks: 100, weight: 0, createdAt: '', updatedAt: '' },
+      { id: 'pro-i2', subjectId: 'subject-profile', name: 'I2', type: 'other', category: 'internal', maxMarks: 100, weight: 0, createdAt: '', updatedAt: '' },
+      { id: 'pro-i3', subjectId: 'subject-profile', name: 'I3', type: 'other', category: 'internal', maxMarks: 100, weight: 0, createdAt: '', updatedAt: '' },
+      { id: 'pro-e1', subjectId: 'subject-profile', name: 'E1', type: 'other', category: 'external', maxMarks: 100, weight: 0, createdAt: '', updatedAt: '' },
+    ])
+    await db.marks.bulkAdd([
+      { id: 'pro-m1', assessmentId: 'pro-i1', subjectId: 'subject-profile', marksObtained: 70, enteredAt: '', createdAt: '', updatedAt: '' },
+      { id: 'pro-m2', assessmentId: 'pro-i2', subjectId: 'subject-profile', marksObtained: 80, enteredAt: '', createdAt: '', updatedAt: '' },
+      { id: 'pro-m3', assessmentId: 'pro-i3', subjectId: 'subject-profile', marksObtained: 90, enteredAt: '', createdAt: '', updatedAt: '' },
+      { id: 'pro-m4', assessmentId: 'pro-e1', subjectId: 'subject-profile', marksObtained: 80, enteredAt: '', createdAt: '', updatedAt: '' },
+    ])
+
+    const dashboard = await loadDashboardData(new Date('2026-11-25T12:00:00'))
+    expect(dashboard.marksSummary[0]?.percentage).toBe(82.5)
+    expect(dashboard.currentSGPA).toBe(9)
+  })
+
+  it('does not turn incomplete university results into zero marks or grades', async () => {
+    await db.semesters.add({
+      id: 'semester-incomplete',
+      name: 'Incomplete profile semester',
+      startDate: '2026-07-01',
+      endDate: '2026-12-31',
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+    })
+    await db.subjects.add({
+      id: 'subject-incomplete',
+      semesterId: 'semester-incomplete',
+      name: 'Incomplete profile subject',
+      code: 'INC101',
+      facultyName: '',
+      credits: 3,
+      kind: 'theory',
+      attendanceTarget: 75,
+      color: '#4f46e5',
+      archived: false,
+      createdAt: '',
+      updatedAt: '',
+    })
+    const config = createInitialUniversityConfiguration({
+      id: 'profile-incomplete',
+      name: 'Incomplete rules',
+      universityName: 'Example University',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    config.gradeBoundaries = [{ minPercentage: 0, gradePoint: 0, label: 'F', pass: false }]
+    const saved = await saveUniversityGradingConfiguration(config)
+    await assignUniversityConfigurationToSubject('subject-incomplete', saved.id)
+    await db.assessments.add({
+      id: 'incomplete-internal',
+      subjectId: 'subject-incomplete',
+      name: 'Internal 1',
+      type: 'other',
+      category: 'internal',
+      maxMarks: 100,
+      weight: 0,
+      createdAt: '',
+      updatedAt: '',
+    })
+    await db.marks.add({
+      id: 'incomplete-mark',
+      assessmentId: 'incomplete-internal',
+      subjectId: 'subject-incomplete',
+      marksObtained: 70,
+      enteredAt: '',
+      createdAt: '',
+      updatedAt: '',
+    })
+
+    const dashboard = await loadDashboardData(new Date('2026-11-25T12:00:00'))
+    expect(dashboard.marksSummary[0]?.percentage).toBeNull()
+    expect(dashboard.currentSGPA).toBeNull()
   })
 })

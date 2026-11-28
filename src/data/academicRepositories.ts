@@ -44,6 +44,10 @@ export async function saveSubject(input: SubjectInput, id?: string): Promise<Sub
   requireNonEmpty(input.semesterId, 'Semester')
   requireRange(input.credits, 0, 30, 'Credits')
   requireRange(input.attendanceTarget, 1, 100, 'Attendance target')
+  if (input.creditType !== undefined &&
+    !['graded', 'audit', 'mandatory_non_credit'].includes(input.creditType)) {
+    throw new Error('Choose a valid subject credit category')
+  }
   if (!/^#[0-9a-f]{6}$/i.test(input.color)) throw new Error('Choose a valid subject color')
 
   if (!(await db.semesters.get(input.semesterId))) throw new Error('The selected semester does not exist')

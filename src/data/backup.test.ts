@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { db } from './database'
 import { getSubjectMarkingScheme, saveSubjectMarkingScheme } from './markingSchemes'
+import { createInitialUniversityConfiguration } from './universityGrading'
+import { createUniversityGradingConfiguration, listUniversityGradingConfigurations } from './universityGradingRepository'
 import {
   createFullBackup,
   previewRestore,
@@ -95,6 +97,39 @@ describe('backup and restore', () => {
     })
     await restoreBackup(backup)
     expect(await getSubjectMarkingScheme('subject-1')).toEqual(existingScheme)
+  })
+
+  it('backs up and restores university grading profiles from the existing settings store', async () => {
+    const now = '2026-11-29T00:00:00.000Z'
+    const config = createInitialUniversityConfiguration({
+      id: 'template',
+      name: 'Student-editable initial profile',
+      universityName: 'Example University',
+      createdAt: now,
+      updatedAt: now,
+    })
+    const input = {
+      configurationVersion: config.configurationVersion,
+      name: config.name,
+      universityName: config.universityName,
+      verificationStatus: config.verificationStatus,
+      gradingMode: config.gradingMode,
+      components: config.components,
+      gradeBoundaries: [{ minPercentage: 0, gradePoint: 0, label: 'Fail', pass: false }],
+      sgpaMethod: config.sgpaMethod,
+      cgpaMethod: config.cgpaMethod,
+      decimalPrecision: config.decimalPrecision,
+      repeatedSubjectRule: config.repeatedSubjectRule,
+    }
+    const saved = await createUniversityGradingConfiguration(input)
+    const backup = validateBackupText(JSON.stringify(await createFullBackup()))
+    expect(backup.data.appSettings).toHaveLength(1)
+
+    await db.appSettings.clear()
+    await restoreBackup(backup)
+    expect(await listUniversityGradingConfigurations()).toMatchObject([
+      { id: saved.id, universityName: 'Example University' },
+    ])
   })
 
   it('previews semester-number conflicts as duplicates without overwriting existing results', async () => {

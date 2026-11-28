@@ -1,5 +1,6 @@
 import { calculateAssessmentPercentage } from './grades'
 import { calculateAttendanceSummary } from './attendance'
+import { calculateUniversitySubjectResult, subjectCreditCategory, type UniversityGradingConfiguration } from './universityGrading'
 import type { Assessment, AttendanceRecord, ClassSession, Mark, Semester, Subject, SubjectMarkingScheme } from './models'
 
 export function neutralizeCsvFormula(value: string | number): string {
@@ -71,17 +72,26 @@ export function exportSemesterCsv(
   assessments: Assessment[],
   marks: Mark[],
   markingSchemes: Record<string, SubjectMarkingScheme> = {},
+  universityConfigurations: UniversityGradingConfiguration[] = [],
+  configurationAssignments: Record<string, string> = {},
 ) {
+  const configById = new Map(universityConfigurations.map((configuration) => [configuration.id, configuration]))
   const rows = semesters.flatMap((semester) =>
     subjects.filter((subject) => subject.semesterId === semester.id).map((subject) => {
       const subjectAssessments = assessments.filter((assessment) => assessment.subjectId === subject.id)
       const subjectMarks = marks.filter((mark) => mark.subjectId === subject.id)
+      const configuration = configById.get(configurationAssignments[subject.id] ?? '')
+      const result = configuration
+        ? calculateUniversitySubjectResult(configuration, subjectAssessments, subjectMarks, subject.credits, subjectCreditCategory(subject))
+        : null
       return [
         semester.name,
         subject.code,
         subject.name,
         subject.credits,
-        calculateAssessmentPercentage(subjectAssessments, subjectMarks, markingSchemes[subject.id]).toFixed(2),
+        result
+          ? result.percentage?.toFixed(configuration?.decimalPrecision ?? 2) ?? 'Incomplete'
+          : calculateAssessmentPercentage(subjectAssessments, subjectMarks, markingSchemes[subject.id]).toFixed(2),
       ]
     }),
   )

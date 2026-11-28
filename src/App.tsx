@@ -12,6 +12,8 @@ import { calculateAttendanceSummary } from './data/attendance'
 import { calculateAssessmentPercentage, calculateCGPA, calculateSGPA, gradeForSubjectPercentage, requiredMarks } from './data/grades'
 import { deleteAssessment, deleteMark, listAssessments, listMarks, saveAssessment, saveMark, saveGradingScale, listGradingScales } from './data/academicsRepository'
 import { listSubjectMarkingSchemes, saveSubjectMarkingScheme } from './data/markingSchemes'
+import { assignUniversityConfigurationToSubject, listSubjectConfigurationAssignments, listUniversityGradingConfigurations } from './data/universityGradingRepository'
+import { calculateRequiredSubjectGradePoint, calculateUniversitySGPA, calculateUniversitySubjectResult, calculateUniversityWhatIfResult, subjectCreditCategory, type UniversityGradingConfiguration, type UniversitySubjectResult } from './data/universityGrading'
 import { buildImportReview, extractDocument, findSubjectMatch, reviewStateForItem, saveImportJob, validateImportFile, type DocumentExtraction, type DocumentType, type ExtractedReviewItem, type ExtractionProgress, type ImportReview, type ReviewState } from './data/importProcessing'
 import { createFullBackup, downloadJsonBackup, previewRestore, restoreBackup, validateBackupText, type RestorePreview, type StudentMateBackup } from './data/backup'
 import { loadDashboardData, type DashboardData } from './data/dashboard'
@@ -25,6 +27,7 @@ const AcademicPerformancePage = lazy(() => import('./features/AcademicPerformanc
 const AcademicPerformanceWidget = lazy(() => import('./features/AcademicPerformancePage').then((module) => ({
   default: module.AcademicPerformanceWidget,
 })))
+const UniversityGradingPage = lazy(() => import('./features/UniversityGradingPage'))
 
 type Theme = 'light' | 'dark'
 
@@ -205,6 +208,7 @@ function AppShell() {
           <Route path="/attendance" element={<AttendancePage />} />
           <Route path="/academics" element={<AcademicsPage />} />
           <Route path="/performance" element={<Suspense fallback={<div className="page"><div className="loading-card" role="status">Loading academic performance...</div></div>}><AcademicPerformancePage /></Suspense>} />
+          <Route path="/grading-configurations" element={<Suspense fallback={<div className="page"><div className="loading-card" role="status">Loading grading configurations...</div></div>}><UniversityGradingPage /></Suspense>} />
           <Route path="/import" element={<ImportPage />} />
           <Route path="/analytics" element={<Suspense fallback={<div className="page"><div className="loading-card" role="status">Loading analytics...</div></div>}><AnalyticsPage /></Suspense>} />
           <Route path="/backup" element={<BackupPage />} />
@@ -622,7 +626,11 @@ function AcademicsPage() {
   const [marks, setMarks] = useState<Mark[]>([])
   const [scales, setScales] = useState<GradingScale[]>([])
   const [markingSchemes, setMarkingSchemes] = useState<Record<string, SubjectMarkingScheme>>({})
+  const [universityConfigurations, setUniversityConfigurations] = useState<UniversityGradingConfiguration[]>([])
+  const [configurationAssignments, setConfigurationAssignments] = useState<Record<string, string>>({})
   const [selectedSubject, setSelectedSubject] = useState('')
+  const [whatIfMarks, setWhatIfMarks] = useState<Record<string, string>>({})
+  const [targetSGPA, setTargetSGPA] = useState('')
   const [assessmentEditor, setAssessmentEditor] = useState(false)
   const [assessmentEditorId, setAssessmentEditorId] = useState<string | undefined>()
   const [scaleEditor, setScaleEditor] = useState(false)
@@ -636,13 +644,15 @@ function AcademicsPage() {
   const [assessmentDate, setAssessmentDate] = useState('')
 
   const refresh = async () => {
-    const [subjectRows, semesterRows, assessmentRows, markRows, scaleRows, schemeRows] = await Promise.all([
+    const [subjectRows, semesterRows, assessmentRows, markRows, scaleRows, schemeRows, configRows, assignmentRows] = await Promise.all([
       listSubjects(false),
       listSemesters(),
       listAssessments(),
       listMarks(),
       listGradingScales(),
       listSubjectMarkingSchemes(),
+      listUniversityGradingConfigurations(),
+      listSubjectConfigurationAssignments(),
     ])
     setSubjects(subjectRows)
     setSemesters(semesterRows)
@@ -650,6 +660,8 @@ function AcademicsPage() {
     setMarks(markRows)
     setScales(scaleRows)
     setMarkingSchemes(schemeRows)
+    setUniversityConfigurations(configRows)
+    setConfigurationAssignments(assignmentRows)
   }
   useEffect(() => { refresh().catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not load academics')) }, [])
 
@@ -659,6 +671,9 @@ function AcademicsPage() {
       if (!selectedSubject) throw new Error('Select a subject')
       if (!maxMarks) throw new Error('Enter maximum marks')
       const scheme = markingSchemes[selectedSubject]
+      if (configurationAssignments[selectedSubject] && !category.trim()) {
+        throw new Error('Enter the assessment category key from the assigned university configuration')
+      }
       if ((!scheme || scheme.calculationMethod === 'weighted') && !weight.trim()) {
         throw new Error('Enter an assessment weight for weighted calculation')
       }
@@ -721,7 +736,36 @@ function AcademicsPage() {
   const subjectAssessments = assessments.filter((assessment) => assessment.subjectId === selectedSubject)
   const subjectMarks = marks.filter((mark) => mark.subjectId === selectedSubject)
   const selectedScheme = markingSchemes[selectedSubject]
-  const percentage = calculateAssessmentPercentage(subjectAssessments, subjectMarks, selectedScheme)
+  const selectedConfig = universityConfigurations.find((item) => item.id === configurationAssignments[selectedSubject])
+  const selectedSubjectRecord = subjects.find((subject) => subject.id === selectedSubject)
+  const universityResult: UniversitySubjectResult | null = selectedConfig && selectedSubjectRecord
+    ? calculateUniversitySubjectResult(
+      selectedConfig,
+      subjectAssessments,
+      subjectMarks,
+      selectedSubjectRecord.credits,
+      subjectCreditCategory(selectedSubjectRecord),
+    )
+    : null
+  const whatIfOverrides = Object.fromEntries(Object.entries(whatIfMarks).flatMap(([assessmentId, value]) => {
+    if (!value.trim()) return []
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed >= 0 ? [[assessmentId, parsed]] : []
+  }))
+  const whatIfResult: UniversitySubjectResult | null = selectedConfig && selectedSubjectRecord &&
+    Object.keys(whatIfOverrides).length > 0
+    ? calculateUniversityWhatIfResult(
+      selectedConfig,
+      subjectAssessments,
+      subjectMarks,
+      selectedSubjectRecord.credits,
+      whatIfOverrides,
+      subjectCreditCategory(selectedSubjectRecord),
+    )
+    : null
+  const percentage = universityResult
+    ? universityResult.percentage
+    : calculateAssessmentPercentage(subjectAssessments, subjectMarks, selectedScheme)
   const configuredMaximum = selectedScheme
     ? (selectedScheme.internalMaxMarks ?? 0) +
       (selectedScheme.externalMaxMarks ?? 0) +
@@ -734,14 +778,26 @@ function AcademicsPage() {
     sum + (subjectMarks.some((mark) => mark.assessmentId === item.id) ? 0 : item.weight), 0)
   const supportsRequiredMarks = !selectedScheme ||
     (selectedScheme.calculationMethod === 'weighted' && selectedScheme.internalWeightage === undefined)
-  const requiredAtTarget = passingPercentage === undefined || !supportsRequiredMarks || totalAssessmentWeight === 0
+  const requiredAtTarget = percentage === null || passingPercentage === undefined || !supportsRequiredMarks || totalAssessmentWeight === 0
     ? null
     : requiredMarks(percentage, passingPercentage, (remainingAssessmentWeight / totalAssessmentWeight) * 100)
 
-  const sgpaEntries = subjects.flatMap((subject) => {
+  const currentSemesterId = semesters.find((semester) => semester.isCurrent)?.id
+  const sgpaSubjects = currentSemesterId
+    ? subjects.filter((subject) => subject.semesterId === currentSemesterId)
+    : subjects
+  const sgpaEntries = sgpaSubjects.flatMap((subject) => {
     const subjectAssessments = assessments.filter((assessment) => assessment.subjectId === subject.id)
     const subjectMarks = marks.filter((mark) => mark.subjectId === subject.id)
     if (!subjectMarks.length) return []
+    if (subject.creditType && subject.creditType !== 'graded') return []
+    const config = universityConfigurations.find((item) => item.id === configurationAssignments[subject.id])
+    if (config) {
+      const result = calculateUniversitySubjectResult(config, subjectAssessments, subjectMarks, subject.credits, subjectCreditCategory(subject))
+      return result.complete && result.gradePoint !== null
+        ? [{ subjectId: subject.id, credits: subject.credits, gradePoint: result.gradePoint }]
+        : []
+    }
     const scheme = markingSchemes[subject.id]
     const subjectPercentage = calculateAssessmentPercentage(subjectAssessments, subjectMarks, scheme)
     const gradePoint = gradeForSubjectPercentage(
@@ -749,11 +805,55 @@ function AcademicsPage() {
       scheme?.boundaries ?? defaultScale?.boundaries ?? [],
       scheme,
     )?.gradePoint
-    return gradePoint === undefined ? [] : [{ credits: subject.credits, gradePoint }]
+    return gradePoint === undefined ? [] : [{ subjectId: subject.id, credits: subject.credits, gradePoint }]
   })
-  const sgpa = calculateSGPA(sgpaEntries)
+  const configuredForCurrentSemester = subjects
+    .filter((subject) => subject.semesterId === semesters.find((semester) => semester.isCurrent)?.id)
+    .map((subject) => universityConfigurations.find((item) => item.id === configurationAssignments[subject.id]))
+    .filter((item): item is UniversityGradingConfiguration => item !== undefined)
+  const configuredMethods = new Set(configuredForCurrentSemester.map((item) => item.sgpaMethod))
+  const completedSubjectIds = new Set(sgpaEntries.map((entry) => entry.subjectId))
+  const remainingSGPASubjects = sgpaSubjects.filter((subject) =>
+    subjectCreditCategory(subject) === 'graded' && !completedSubjectIds.has(subject.id),
+  )
+  const targetMethod = configuredMethods.size === 1
+    ? configuredForCurrentSemester[0]!.sgpaMethod
+    : 'credit_weighted'
+  const targetPrecision = configuredMethods.size === 1
+    ? configuredForCurrentSemester[0]!.decimalPrecision
+    : defaultScale?.decimalPrecision ?? 2
+  const maxGradePoint = Math.max(
+    0,
+    ...configuredForCurrentSemester.flatMap((configuration) => configuration.gradeBoundaries.map((boundary) => boundary.gradePoint)),
+    ...(defaultScale?.boundaries.map((boundary) => boundary.gradePoint) ?? []),
+  )
+  const remainingSGPAValue = targetMethod === 'simple'
+    ? remainingSGPASubjects.length
+    : remainingSGPASubjects.reduce((sum, subject) => sum + subject.credits, 0)
+  const targetSGPAValue = Number(targetSGPA)
+  const targetSGPAResult = targetSGPA.trim() && Number.isFinite(targetSGPAValue) &&
+    targetSGPAValue >= 0 && targetSGPAValue <= maxGradePoint &&
+    configuredMethods.size <= 1 && remainingSGPAValue > 0
+    ? calculateRequiredSubjectGradePoint(
+      sgpaEntries,
+      remainingSGPAValue,
+      targetSGPAValue,
+      targetMethod,
+      maxGradePoint,
+      targetPrecision,
+    )
+    : null
+  const sgpa = configuredMethods.size > 1
+    ? null
+    : configuredMethods.size === 1
+      ? calculateUniversitySGPA(
+        sgpaEntries,
+        configuredForCurrentSemester[0]!.sgpaMethod,
+        configuredForCurrentSemester[0]!.decimalPrecision,
+      ) ?? 0
+      : calculateSGPA(sgpaEntries)
   const cgpa = calculateCGPA(semesters.map((semester) => ({
-    sgpa: semester.isCurrent ? sgpa : 0,
+    sgpa: semester.isCurrent ? sgpa ?? 0 : 0,
     credits: subjects.filter((subject) => subject.semesterId === semester.id).reduce((sum, subject) => sum + subject.credits, 0),
   })))
 
@@ -762,11 +862,32 @@ function AcademicsPage() {
       <div className="page-heading">
         <div><p className="eyebrow">Marks and grades</p><h1>Academics</h1></div>
         <div className="heading-actions">
+          <Link className="secondary-button" to="/grading-configurations">University rules</Link>
           <button className="secondary-button" type="button" onClick={() => setScaleEditor(true)}><Calculator size={17} /> Grading scale</button>
           <button className="primary-button" type="button" onClick={() => startAssessmentEditor()}><Plus size={17} /> Assessment</button>
         </div>
       </div>
       {error && <div className="error-banner" role="alert">{error}</div>}
+      {sgpaSubjects.length > 0 && (
+        <section className="editor-card target-sgpa-card">
+          <h2>Target this semester’s SGPA</h2>
+          <p>Estimate the average grade point needed across subjects without changing your saved marks.</p>
+          <div className="form-grid">
+            <label>Target SGPA<input type="number" min="0" max={maxGradePoint || undefined} step="any" value={targetSGPA} onChange={(event) => setTargetSGPA(event.target.value)} placeholder={maxGradePoint ? `0-${maxGradePoint}` : 'Set grade boundaries first'} /></label>
+            <div className="target-sgpa-result" aria-live="polite">
+              {configuredMethods.size > 1
+                ? <span>Subjects use different SGPA methods. Align their university profiles to calculate one target.</span>
+                : targetSGPA && !targetSGPAResult
+                  ? <span>Enter a valid target and leave at least one graded subject without a result.</span>
+                  : targetSGPAResult
+                    ? <span>{targetSGPAResult.possible
+                      ? `Average grade point needed in remaining subjects: ${targetSGPAResult.requiredGradePoint}. Maximum possible SGPA: ${targetSGPAResult.maximumPossibleSGPA}.`
+                      : `This target is not reachable; it requires ${targetSGPAResult.requiredGradePoint} grade points. Maximum possible SGPA: ${targetSGPAResult.maximumPossibleSGPA}.`}</span>
+                    : <span>{remainingSGPASubjects.length} graded subject(s) without a completed result.</span>}
+            </div>
+          </div>
+        </section>
+      )}
 
       {assessmentEditor && (
         <div className="editor-card">
@@ -807,6 +928,25 @@ function AcademicsPage() {
           <button className="secondary-button" type="button" onClick={() => setSchemeEditor(true)}>Configure scheme</button>
         </div>
       )}
+      {selectedSubject && (
+        <label className="subject-selector">University grading profile
+          <select
+            aria-label="University grading profile"
+            value={configurationAssignments[selectedSubject] ?? ''}
+            onChange={(event) => {
+              const profileId = event.target.value || null
+              assignUniversityConfigurationToSubject(selectedSubject, profileId)
+                .then(refresh)
+                .catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not assign university profile'))
+            }}
+          >
+            <option value="">Use subject marking scheme</option>
+            {universityConfigurations.map((configuration) => (
+              <option key={configuration.id} value={configuration.id}>{configuration.universityName} · {configuration.name} (unverified)</option>
+            ))}
+          </select>
+        </label>
+      )}
       {schemeEditor && selectedSubject && (
         <SubjectMarkingSchemeEditor
           initialScheme={selectedScheme}
@@ -833,17 +973,18 @@ function AcademicsPage() {
       {selectedSubject ? (
         <>
           <div className="grade-summary">
-            <article><p>Assessment percentage</p><strong>{percentage.toFixed(2)}%</strong></article>
-            <article><p>SGPA</p><strong>{sgpa.toFixed(2)}</strong></article>
+            <article><p>{selectedConfig ? 'Final subject marks' : 'Assessment percentage'}</p><strong>{percentage === null ? '—' : `${percentage.toFixed(selectedConfig?.decimalPrecision ?? 2)}%`}</strong></article>
+            {universityResult && <article><p>Subject grade</p><strong>{universityResult.grade?.label ?? '—'}</strong></article>}
+            <article><p>SGPA</p><strong>{sgpa === null ? '—' : sgpa.toFixed(configuredForCurrentSemester[0]?.decimalPrecision ?? 2)}</strong></article>
             <article><p>CGPA</p><strong>{cgpa.toFixed(2)}</strong></article>
-            {selectedScheme?.passingMarks !== undefined && configuredMaximum > 0 && subjectMarks.length > 0 && (
+            {percentage !== null && !selectedConfig && selectedScheme?.passingMarks !== undefined && configuredMaximum > 0 && subjectMarks.length > 0 && (
               <article>
                 <p>Marks against configured scheme</p>
                 <strong>{(percentage * configuredMaximum / 100).toFixed(selectedScheme.decimalPrecision)} / {configuredMaximum}</strong>
                 <span>{percentage * configuredMaximum / 100 >= selectedScheme.passingMarks ? 'Pass mark met' : `Below ${selectedScheme.passingMarks} pass marks`}</span>
               </article>
             )}
-            {requiredAtTarget !== null && (!selectedScheme || selectedScheme.calculationMethod === 'weighted') &&
+            {requiredAtTarget !== null && !selectedConfig && (!selectedScheme || selectedScheme.calculationMethod === 'weighted') &&
               <article><p>Marks needed for {passingPercentage}%</p><strong>{requiredAtTarget.toFixed(1)}</strong></article>}
           </div>
 
@@ -851,7 +992,7 @@ function AcademicsPage() {
             {subjectAssessments.length === 0 ? <p className="muted-state">No assessments have been added for this subject.</p> : subjectAssessments.map((assessment) => {
               const mark = subjectMarks.find((item) => item.assessmentId === assessment.id)
               return (
-                <article className="assessment-card" key={assessment.id}>
+                <article className={selectedConfig ? 'assessment-card assessment-card-configured' : 'assessment-card'} key={assessment.id}>
                   <div><h3>{assessment.name}</h3><p>{assessment.category || assessment.type.replace('_', ' ')}{assessment.date ? ` · ${assessment.date}` : ''}{selectedScheme?.calculationMethod === 'weighted' ? ` · weight ${assessment.weight}` : ''}</p></div>
                   <div className="heading-actions">
                     <button className="icon-button" type="button" aria-label={`Edit ${assessment.name}`} onClick={() => startAssessmentEditor(assessment)}><Pencil size={16} /></button>
@@ -865,6 +1006,19 @@ function AcademicsPage() {
                     }} />
                   </label>
                   <span>/ {assessment.maxMarks}</span>
+                  {selectedConfig && (
+                    <label>What-if marks
+                      <input
+                        type="number"
+                        min="0"
+                        max={assessment.maxMarks}
+                        step="any"
+                        value={whatIfMarks[assessment.id] ?? ''}
+                        placeholder={mark ? String(mark.marksObtained) : `0-${assessment.maxMarks}`}
+                        onChange={(event) => setWhatIfMarks((current) => ({ ...current, [assessment.id]: event.target.value }))}
+                      />
+                    </label>
+                  )}
                   {mark && <button className="secondary-button" type="button" onClick={() => {
                     deleteMark(assessment.id).then(refresh).catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not delete mark'))
                   }}>Clear mark</button>}
@@ -872,6 +1026,33 @@ function AcademicsPage() {
               )
             })}
           </div>
+          {universityResult && (
+            <section className="editor-card university-result-breakdown">
+              <h2>Calculation breakdown</h2>
+              <p>{universityResult.complete ? `Final: ${universityResult.finalMarks?.toFixed(selectedConfig?.decimalPrecision ?? 2)} / ${universityResult.finalMaximumMarks}` : 'A final result is not available yet.'}</p>
+              {!universityResult.complete && <ul>{universityResult.errors.map((message) => <li key={message}>{message}</li>)}</ul>}
+              <div className="assessment-list">
+                {universityResult.components.map((component) => (
+                  <article className="assessment-card" key={component.componentId}>
+                    <div><h3>{component.name}</h3><p>{component.enteredExams}/{component.requiredExams} exams entered · selected {component.selectedMarks}/{component.selectedMaximumMarks}</p></div>
+                    <strong>{component.contribution === null ? 'Not included' : `${component.contribution}/${component.maximumContribution}`}</strong>
+                    <span>{component.passed === false ? 'Fail' : component.complete ? 'Complete' : 'Pending'}</span>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+          {whatIfResult && (
+            <section className="editor-card university-result-breakdown">
+              <div className="section-heading">
+                <div><h2>What-if calculation</h2><p>Preview only; these values are not saved to your marks.</p></div>
+                <button className="secondary-button" type="button" onClick={() => setWhatIfMarks({})}>Clear preview</button>
+              </div>
+              <p>{whatIfResult.complete
+                ? `Projected result: ${whatIfResult.finalMarks?.toFixed(selectedConfig?.decimalPrecision ?? 2)} / ${whatIfResult.finalMaximumMarks} (${whatIfResult.grade?.label ?? 'No configured grade'})`
+                : `A projected final result is not available yet. ${whatIfResult.errors.join(' ')}`}</p>
+            </section>
+          )}
         </>
       ) : (
         <section className="empty-dashboard"><div className="empty-icon"><Calculator size={30} /></div><h2>Select a subject</h2><p>Choose a subject to manage assessments and marks.</p></section>
@@ -1079,13 +1260,14 @@ function SubjectEditor({ semesters, record, onCancel, onSave }: { semesters: Sem
   const [code, setCode] = useState(record?.code ?? '')
   const [facultyName, setFacultyName] = useState(record?.facultyName ?? '')
   const [credits, setCredits] = useState(record?.credits ?? 4)
+  const [creditType, setCreditType] = useState<NonNullable<Subject['creditType']>>(record?.creditType ?? 'graded')
   const [kind, setKind] = useState<Subject['kind']>(record?.kind ?? 'theory')
   const [attendanceTarget, setAttendanceTarget] = useState(record?.attendanceTarget ?? 75)
   const [color, setColor] = useState(record?.color ?? '#4f46e5')
   const archived = record?.archived ?? false
 
   return (
-    <form className="editor-card" onSubmit={(event) => { event.preventDefault(); onSave({ semesterId, name, code, facultyName, credits, kind, attendanceTarget, color, archived }) }}>
+    <form className="editor-card" onSubmit={(event) => { event.preventDefault(); onSave({ semesterId, name, code, facultyName, credits, creditType, kind, attendanceTarget, color, archived }) }}>
       <h2>{record ? 'Edit subject' : 'Add subject'}</h2>
       <div className="form-grid">
         <label>Semester<select required value={semesterId} onChange={(event) => setSemesterId(event.target.value)}><option value="">Select semester</option>{semesters.map((semester) => <option key={semester.id} value={semester.id}>{semester.name}</option>)}</select></label>
@@ -1093,6 +1275,7 @@ function SubjectEditor({ semesters, record, onCancel, onSave }: { semesters: Sem
         <label>Subject code<input value={code} onChange={(event) => setCode(event.target.value)} /></label>
         <label>Faculty name<input value={facultyName} onChange={(event) => setFacultyName(event.target.value)} /></label>
         <label>Credits<input required type="number" min="0" max="30" step="0.5" value={credits} onChange={(event) => setCredits(Number(event.target.value))} /></label>
+        <label>Credit category<select value={creditType} onChange={(event) => setCreditType(event.target.value as NonNullable<Subject['creditType']>)}><option value="graded">Graded / credit-bearing</option><option value="audit">Audit (excluded from SGPA)</option><option value="mandatory_non_credit">Mandatory non-credit</option></select></label>
         <label>Type<select value={kind} onChange={(event) => setKind(event.target.value as Subject['kind'])}><option value="theory">Theory</option><option value="practical">Practical</option><option value="laboratory">Laboratory</option></select></label>
         <label>Attendance target<input required type="number" min="1" max="100" value={attendanceTarget} onChange={(event) => setAttendanceTarget(Number(event.target.value))} /></label>
         <label>Color<input required type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label>

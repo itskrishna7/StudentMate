@@ -46,4 +46,37 @@ describe('App', () => {
     expect(await screen.findByText('Semester history is ready.')).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Semester results' })).toBeInTheDocument()
   })
+
+  it('records a completed subject attempt from the performance page', async () => {
+    await db.subjects.add({
+      id: 'history-subject',
+      semesterId: 'semester-1',
+      name: 'Mathematics',
+      code: 'MA101',
+      facultyName: '',
+      credits: 4,
+      kind: 'theory',
+      attendanceTarget: 75,
+      color: '#4f46e5',
+      archived: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })
+    render(
+      <MemoryRouter initialEntries={['/performance']}>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await screen.findByRole('combobox', { name: 'Attempt subject' })
+    fireEvent.change(screen.getByLabelText('Attempt result status'), { target: { value: 'failed' } })
+    fireEvent.change(screen.getByLabelText('Attempt marks obtained'), { target: { value: '32' } })
+    fireEvent.change(screen.getByLabelText('Attempt maximum marks'), { target: { value: '100' } })
+    fireEvent.change(screen.getByLabelText('Attempt grade'), { target: { value: 'F' } })
+    fireEvent.change(screen.getByLabelText('Attempt grade points'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Record attempt' }))
+
+    expect(await screen.findByText('Examination attempt recorded.')).toBeInTheDocument()
+    expect(await screen.findByText('32 / 100')).toBeInTheDocument()
+  })
 })

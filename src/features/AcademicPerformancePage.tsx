@@ -5,6 +5,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import {
   calculateRequiredSGPA,
   predictCGPA,
+  remainingSemesterNumbers,
 } from '../data/academicPerformance'
 import {
   deleteSemesterResult,
@@ -15,6 +16,12 @@ import {
   type AcademicPerformanceData,
 } from '../data/academicPerformanceRepository'
 import type { CGPACalculationMethod, StudentSemesterResult } from '../data/models'
+import {
+  calculateCurrentBacklogCount,
+  listAcademicGoals,
+  listStudentExamAttempts,
+} from '../data/academicHistory'
+import AcademicHistoryPanel from './AcademicHistoryPanel'
 
 interface ResultDraft {
   sgpa: string
@@ -62,12 +69,15 @@ function ProgressionChart({ data }: { data: AcademicPerformanceData }) {
 
 export function AcademicPerformanceWidget() {
   const [data, setData] = useState<AcademicPerformanceData | null>(null)
+  const [historySummary, setHistorySummary] = useState<{ backlogCount: number | null; goalCount: number } | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let active = true
-    void getAcademicPerformanceData().then((value) => {
-      if (active) setData(value)
+    void Promise.all([getAcademicPerformanceData(), listStudentExamAttempts(), listAcademicGoals()]).then(([value, attempts, goals]) => {
+      if (!active) return
+      setData(value)
+      setHistorySummary({ backlogCount: calculateCurrentBacklogCount(attempts), goalCount: goals.length })
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : 'Could not load academic performance')
     })
@@ -90,6 +100,10 @@ export function AcademicPerformanceWidget() {
           </div>
           <div className="academic-performance-progress"><span style={{ width: `${data.progressPercent}%` }} /></div>
           <p className="academic-performance-progress-label">{data.progressPercent}% academic progress</p>
+          {historySummary && <div className="academic-performance-history-summary">
+            <div><span>Current backlogs</span><strong>{historySummary.backlogCount ?? '—'}</strong></div>
+            <div><span>Saved goals</span><strong>{historySummary.goalCount}</strong></div>
+          </div>}
           <ProgressionChart data={data} />
         </>
       ) : <p className="academic-performance-empty">Loading academic performance…</p>}
@@ -133,6 +147,13 @@ export default function AcademicPerformancePage() {
     () => new Map(data?.results.map((result) => [result.semesterNumber, result]) ?? []),
     [data?.results],
   )
+  const remainingSemesters = data?.currentSemester
+    ? remainingSemesterNumbers(data.currentSemester, data.results)
+    : []
+  const futureSemesterCredits = Object.fromEntries(remainingSemesters.flatMap((semesterNumber) => {
+    const credits = drafts[semesterNumber]?.totalCredits ?? ''
+    return credits.trim() ? [[semesterNumber, Number(credits)]] : []
+  }))
 
   const updateDraft = (semesterNumber: number, patch: Partial<ResultDraft>) => {
     setDrafts((current) => ({
@@ -204,7 +225,15 @@ export default function AcademicPerformancePage() {
       return
     }
     try {
-      setPrediction(predictCGPA(data.results, data.currentSemester, score, data.calculationMethod, credits, data.decimalPrecision))
+      setPrediction(predictCGPA(
+        data.results,
+        data.currentSemester,
+        score,
+        data.calculationMethod,
+        credits,
+        data.decimalPrecision,
+        futureSemesterCredits,
+      ))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not calculate predicted CGPA')
     }
@@ -236,6 +265,7 @@ export default function AcademicPerformancePage() {
         data.maxSGPA,
         credits,
         data.decimalPrecision,
+        futureSemesterCredits,
       ))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not calculate target SGPA')
@@ -336,12 +366,14 @@ export default function AcademicPerformancePage() {
             <ProgressionChart data={data} />
           </section>
 
+          <AcademicHistoryPanel />
+
           <div className="academic-performance-tools">
             <section className="editor-card">
               <div className="section-heading"><div><h2>CGPA predictor</h2><p>Project future CGPA using one expected SGPA for remaining semesters.</p></div></div>
               <div className="form-grid">
                 <label>Expected SGPA<input aria-label="Expected SGPA" type="number" min="0" max={data.maxSGPA} step="any" value={expectedSGPA} onChange={(event) => setExpectedSGPA(event.target.value)} /></label>
-                {data.calculationMethod === 'credit_weighted' && <label>Credits per remaining semester<input aria-label="Prediction credits" type="number" min="0.01" step="any" value={expectedCredits} onChange={(event) => setExpectedCredits(event.target.value)} /></label>}
+                {data.calculationMethod === 'credit_weighted' && <label>Fallback credits per semester<input aria-label="Prediction credits" type="number" min="0.01" step="any" value={expectedCredits} onChange={(event) => setExpectedCredits(event.target.value)} /></label>}
               </div>
               <button className="primary-button academic-performance-submit" type="button" onClick={calculatePrediction}>Calculate predicted CGPA</button>
               {prediction !== undefined && <p className="academic-performance-result" role="status">{prediction === null ? 'Enter credits for all remaining semesters to use weighted prediction.' : `Predicted CGPA: ${fixed(prediction, data.decimalPrecision)}`}</p>}
@@ -350,14 +382,32 @@ export default function AcademicPerformancePage() {
               <div className="section-heading"><div><h2>Target CGPA calculator</h2><p>Estimate the average SGPA needed over your remaining semesters.</p></div></div>
               <div className="form-grid">
                 <label>Desired CGPA<input aria-label="Desired CGPA" type="number" min="0" max={data.maxSGPA} step="any" value={targetCGPA} onChange={(event) => setTargetCGPA(event.target.value)} /></label>
-                {data.calculationMethod === 'credit_weighted' && <label>Credits per remaining semester<input aria-label="Target credits" type="number" min="0.01" step="any" value={targetCredits} onChange={(event) => setTargetCredits(event.target.value)} /></label>}
+                {data.calculationMethod === 'credit_weighted' && <label>Fallback credits per semester<input aria-label="Target credits" type="number" min="0.01" step="any" value={targetCredits} onChange={(event) => setTargetCredits(event.target.value)} /></label>}
               </div>
+              {data.calculationMethod === 'credit_weighted' && remainingSemesters.length > 0 && (
+                <div className="form-grid academic-performance-settings">
+                  {remainingSemesters.map((semesterNumber) => (
+                    <label key={semesterNumber}>Semester {semesterNumber} credits
+                      <input
+                        aria-label={`Target credits for semester ${semesterNumber}`}
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        value={drafts[semesterNumber]?.totalCredits ?? ''}
+                        onChange={(event) => updateDraft(semesterNumber, { totalCredits: event.target.value })}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
               <button className="primary-button academic-performance-submit" type="button" onClick={calculateTarget}>Calculate required SGPA</button>
               {required && (
                 <p className={`academic-performance-result ${required.possible ? '' : 'warning'}`} role="status">
                   {required.reason ?? (required.targetAlreadyMet
                     ? 'Your completed results already meet this target.'
                     : `Required average SGPA: ${fixed(required.requiredSGPA, data.decimalPrecision)}`)}
+                  {required.maximumPossibleCGPA !== null &&
+                    ` Maximum possible CGPA with current credits: ${fixed(required.maximumPossibleCGPA, data.decimalPrecision)}.`}
                 </p>
               )}
             </section>

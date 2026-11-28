@@ -49,8 +49,13 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: 'index.html',
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,webp,woff2}', 'tesseract-data/eng.traineddata.gz'],
-        globIgnores: ['tesseract-core/**/*'],
+        globPatterns: [
+          '**/*.{css,html,svg,png,ico,webp,woff2}',
+          '*.js',
+          'assets/**/*.{js,mjs}',
+          'tesseract-data/eng.traineddata.gz',
+          'tesseract-core/tesseract-core-{lstm,simd-lstm,relaxedsimd-lstm}.wasm.js',
+        ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,

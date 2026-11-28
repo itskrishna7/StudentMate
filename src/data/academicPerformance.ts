@@ -103,13 +103,14 @@ export function predictCGPA(
   method: CGPACalculationMethod,
   expectedCredits?: number,
   precision = DEFAULT_DECIMAL_PRECISION,
+  futureSemesterCredits: Record<number, number> = {},
 ): number | null {
   const completed = completedResults(results)
   const remaining = remainingSemesterNumbers(currentSemester, results)
   if (!remaining.length) return calculatePerformanceCGPA(completed, method, precision)
   const projected: Array<StudentSemesterResult | null> = remaining.map((semesterNumber) => {
     const existing = results.find((result) => result.semesterNumber === semesterNumber)
-    const credits = existing?.totalCredits ?? expectedCredits
+    const credits = futureSemesterCredits[semesterNumber] ?? existing?.totalCredits ?? expectedCredits
     if (method === 'credit_weighted' && (!credits || credits <= 0)) return null
     return {
       id: `prediction-${semesterNumber}`,
@@ -130,6 +131,7 @@ export interface TargetSGPAResult {
   requiredSGPA: number | null
   possible: boolean
   targetAlreadyMet: boolean
+  maximumPossibleCGPA: number | null
   reason?: string
 }
 
@@ -141,59 +143,102 @@ export function calculateRequiredSGPA(
   maxSGPA: number,
   expectedCredits?: number,
   precision = DEFAULT_DECIMAL_PRECISION,
+  futureSemesterCredits: Record<number, number> = {},
 ): TargetSGPAResult {
   if (!Number.isFinite(targetCGPA) || targetCGPA < 0) throw new Error('Target CGPA must be zero or higher')
   if (!Number.isFinite(maxSGPA) || maxSGPA <= 0) throw new Error('Maximum SGPA must be greater than zero')
   if (targetCGPA > maxSGPA) {
-    return { requiredSGPA: null, possible: false, targetAlreadyMet: false, reason: `Target exceeds the grading scale maximum of ${maxSGPA}.` }
+    return {
+      requiredSGPA: null,
+      possible: false,
+      targetAlreadyMet: false,
+      maximumPossibleCGPA: null,
+      reason: `Target exceeds the grading scale maximum of ${maxSGPA}.`,
+    }
   }
 
   const completed = completedResults(results)
   const remaining = remainingSemesterNumbers(currentSemester, results)
   const currentCGPA = calculatePerformanceCGPA(completed, method, precision)
-  if (currentCGPA !== null && currentCGPA >= targetCGPA) {
-    return { requiredSGPA: 0, possible: true, targetAlreadyMet: true }
-  }
   if (!remaining.length) {
     return {
       requiredSGPA: null,
-      possible: false,
-      targetAlreadyMet: false,
-      reason: 'No semesters remain to reach this target.',
+      possible: currentCGPA !== null && currentCGPA >= targetCGPA,
+      targetAlreadyMet: currentCGPA !== null && currentCGPA >= targetCGPA,
+      maximumPossibleCGPA: currentCGPA,
+      ... (currentCGPA !== null && currentCGPA >= targetCGPA ? {} : { reason: 'No semesters remain to reach this target.' }),
     }
   }
 
+  const creditsForSemester = (semesterNumber: number) =>
+    futureSemesterCredits[semesterNumber] ??
+    results.find((result) => result.semesterNumber === semesterNumber)?.totalCredits ??
+    expectedCredits
+
+  if (currentCGPA !== null && currentCGPA >= targetCGPA) {
+    let maximumPossibleCGPA: number | null = null
+    if (method === 'simple') {
+      maximumPossibleCGPA = round(
+        (completed.reduce((sum, result) => sum + (result.sgpa ?? 0), 0) + remaining.length * maxSGPA) /
+          (completed.length + remaining.length),
+        precision,
+      )
+    } else {
+      const completedTotal = weightedTotal(completed)
+      const remainingCredits = remaining.map(creditsForSemester)
+      const validCredits = remainingCredits.filter((credits): credits is number =>
+        typeof credits === 'number' && credits > 0,
+      )
+      maximumPossibleCGPA = validCredits.length === remainingCredits.length
+        ? round(
+          (completedTotal.points + validCredits.reduce((sum, credits) => sum + credits, 0) * maxSGPA) /
+            (completedTotal.credits + validCredits.reduce((sum, credits) => sum + credits, 0)),
+          precision,
+        )
+        : null
+    }
+    return { requiredSGPA: 0, possible: true, targetAlreadyMet: true, maximumPossibleCGPA }
+  }
+
   let required: number
+  let maximumPossibleCGPA: number | null
   if (method === 'simple') {
     const completedSum = completed.reduce((sum, result) => sum + (result.sgpa ?? 0), 0)
     required = (targetCGPA * (completed.length + remaining.length) - completedSum) / remaining.length
+    maximumPossibleCGPA = round(
+      (completedSum + remaining.length * maxSGPA) / (completed.length + remaining.length),
+      precision,
+    )
   } else {
-    const missingCredits = remaining.filter((semesterNumber) => {
-      const credits = results.find((result) => result.semesterNumber === semesterNumber)?.totalCredits ?? expectedCredits
-      return !credits || credits <= 0
-    })
-    if (missingCredits.length) {
+    const remainingCreditsBySemester = remaining.map(creditsForSemester)
+    const validCredits = remainingCreditsBySemester.filter((credits): credits is number =>
+      typeof credits === 'number' && credits > 0,
+    )
+    if (validCredits.length !== remainingCreditsBySemester.length) {
       return {
         requiredSGPA: null,
         possible: false,
         targetAlreadyMet: false,
+        maximumPossibleCGPA: null,
         reason: 'Add credits for remaining semesters or enter an expected credit value.',
       }
     }
     const completedTotal = weightedTotal(completed)
-    const remainingCredits = remaining.reduce((sum, semesterNumber) => {
-      const credits = results.find((result) => result.semesterNumber === semesterNumber)?.totalCredits ?? expectedCredits!
-      return sum + credits
-    }, 0)
+    const remainingCredits = validCredits.reduce((sum, credits) => sum + credits, 0)
     required = (targetCGPA * (completedTotal.credits + remainingCredits) - completedTotal.points) / remainingCredits
+    maximumPossibleCGPA = round(
+      (completedTotal.points + remainingCredits * maxSGPA) / (completedTotal.credits + remainingCredits),
+      precision,
+    )
   }
 
-  if (required < 0) return { requiredSGPA: 0, possible: true, targetAlreadyMet: true }
+  if (required < 0) return { requiredSGPA: 0, possible: true, targetAlreadyMet: true, maximumPossibleCGPA }
   const roundedRequired = round(required, precision)
   return {
     requiredSGPA: roundedRequired,
     possible: required <= maxSGPA,
     targetAlreadyMet: false,
+    maximumPossibleCGPA,
     ... (required > maxSGPA ? { reason: `The required SGPA exceeds the grading scale maximum of ${maxSGPA}.` } : {}),
   }
 }

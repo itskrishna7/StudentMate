@@ -1,5 +1,7 @@
 import { db } from './database'
+import { validateAcademicHistorySetting } from './academicHistory'
 import { validateSubjectMarkingSchemeJson } from './markingSchemes'
+import { validateUniversityConfiguration } from './universityGrading'
 
 export const BACKUP_FORMAT = 'studentmate'
 export const BACKUP_VERSION = 1
@@ -138,6 +140,10 @@ function validateBackupRow(tableName: (typeof tableNames)[number], row: Record<s
     if (typeof row.attendanceTarget !== 'number' || !Number.isFinite(row.attendanceTarget) || row.attendanceTarget < 1 || row.attendanceTarget > 100) {
       throw new Error('Invalid row in "subjects": "attendanceTarget" is out of range')
     }
+    if (row.creditType !== undefined &&
+      !['graded', 'audit', 'mandatory_non_credit'].includes(String(row.creditType))) {
+      throw new Error('Invalid row in "subjects": "creditType" is invalid')
+    }
   }
 
   if (tableName === 'timetableRules') {
@@ -203,6 +209,19 @@ function validateBackupRow(tableName: (typeof tableNames)[number], row: Record<s
     if (String(row.key).startsWith('markingScheme.subject.')) {
       validateSubjectMarkingSchemeJson(String(row.value))
     }
+    if (String(row.key).startsWith('universityGrading.profile.')) {
+      let configuration: unknown
+      try {
+        configuration = JSON.parse(String(row.value))
+      } catch {
+        throw new Error('Invalid row in "appSettings": university grading configuration is malformed')
+      }
+      validateUniversityConfiguration(configuration)
+    }
+    if (String(row.key).startsWith('universityGrading.subject.') && !String(row.value).trim()) {
+      throw new Error('Invalid row in "appSettings": university configuration assignment is empty')
+    }
+    validateAcademicHistorySetting(String(row.key), String(row.value))
   }
 
   if (tableName === 'importJobs') {

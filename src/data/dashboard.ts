@@ -2,6 +2,8 @@ import { db } from './database'
 import { calculateAttendanceSummary } from './attendance'
 import { calculateAssessmentPercentage, calculateCGPA, calculateSGPA, gradeForSubjectPercentage } from './grades'
 import { listSubjectMarkingSchemes } from './markingSchemes'
+import { listSubjectConfigurationAssignments, listUniversityGradingConfigurations } from './universityGradingRepository'
+import { calculateUniversitySGPA, calculateUniversitySubjectResult, subjectCreditCategory } from './universityGrading'
 import type { AttendanceRecord } from './models'
 
 export interface DashboardSubjectAttendance {
@@ -64,7 +66,7 @@ export interface DashboardActivity {
 export interface DashboardMarksSummary {
   subjectId: string
   subjectName: string
-  percentage: number
+  percentage: number | null
   enteredAssessments: number
   totalAssessments: number
 }
@@ -94,7 +96,7 @@ function dateKey(date: Date): string {
 }
 
 export async function loadDashboardData(now: Date = new Date()): Promise<DashboardData> {
-  const [semesters, subjects, sessions, records, timetableRules, events, assessments, marks, gradingScales, markingSchemes] =
+  const [semesters, subjects, sessions, records, timetableRules, events, assessments, marks, gradingScales, markingSchemes, universityConfigurations, configAssignments] =
     await Promise.all([
       db.semesters.toArray(),
       db.subjects.toArray(),
@@ -106,6 +108,8 @@ export async function loadDashboardData(now: Date = new Date()): Promise<Dashboa
       db.marks.toArray(),
       db.gradingScales.toArray(),
       listSubjectMarkingSchemes(),
+      listUniversityGradingConfigurations(),
+      listSubjectConfigurationAssignments(),
     ])
 
   const currentSemester = semesters.find((semester) => semester.isCurrent) ??
@@ -265,13 +269,20 @@ export async function loadDashboardData(now: Date = new Date()): Promise<Dashboa
       date: record.recordedAt.slice(0, 10),
     }))
 
+  const universityConfigById = new Map(universityConfigurations.map((configuration) => [configuration.id, configuration]))
   const marksSummary = activeSubjects.map((subject) => {
     const subjectAssessments = assessments.filter((assessment) => assessment.subjectId === subject.id)
     const subjectMarks = marks.filter((mark) => mark.subjectId === subject.id)
+    const assignedConfig = universityConfigById.get(configAssignments[subject.id] ?? '')
+    const configuredResult = assignedConfig
+      ? calculateUniversitySubjectResult(assignedConfig, subjectAssessments, subjectMarks, subject.credits, subjectCreditCategory(subject))
+      : null
     return {
       subjectId: subject.id,
       subjectName: subject.name,
-      percentage: calculateAssessmentPercentage(subjectAssessments, subjectMarks, markingSchemes[subject.id]),
+      percentage: configuredResult
+        ? configuredResult.percentage
+        : calculateAssessmentPercentage(subjectAssessments, subjectMarks, markingSchemes[subject.id]),
       enteredAssessments: subjectAssessments.filter((assessment) =>
         subjectMarks.some((mark) => mark.assessmentId === assessment.id),
       ).length,
@@ -280,12 +291,30 @@ export async function loadDashboardData(now: Date = new Date()): Promise<Dashboa
   })
 
   const defaultScale = gradingScales.find((scale) => scale.isDefault) ?? gradingScales[0]
+  const configuredCurrentSemester = activeSubjects
+    .map((subject) => universityConfigById.get(configAssignments[subject.id] ?? ''))
+    .filter((configuration): configuration is NonNullable<typeof configuration> => configuration !== undefined)
+  const configuredSgpaMethods = new Set(configuredCurrentSemester.map((configuration) => configuration.sgpaMethod))
   let currentSGPA: number | null = null
   if (activeSubjects.length) {
     const entries = activeSubjects.map((subject) => {
       const subjectAssessments = assessments.filter((assessment) => assessment.subjectId === subject.id)
       const subjectMarks = marks.filter((mark) => mark.subjectId === subject.id)
       if (!subjectAssessments.length || !subjectMarks.length) return null
+      if (subject.creditType && subject.creditType !== 'graded') return null
+      const assignedConfig = universityConfigById.get(configAssignments[subject.id] ?? '')
+      if (assignedConfig) {
+        const result = calculateUniversitySubjectResult(
+          assignedConfig,
+          subjectAssessments,
+          subjectMarks,
+          subject.credits,
+          subjectCreditCategory(subject),
+        )
+        return result.complete && result.gradePoint !== null
+          ? { credits: subject.credits, gradePoint: result.gradePoint }
+          : null
+      }
       const scheme = markingSchemes[subject.id]
       const percentage = calculateAssessmentPercentage(subjectAssessments, subjectMarks, scheme)
       const gradePoint = scheme?.boundaries.length
@@ -298,7 +327,15 @@ export async function loadDashboardData(now: Date = new Date()): Promise<Dashboa
         : { credits: subject.credits, gradePoint }
     }).filter((entry): entry is { credits: number; gradePoint: number } => entry !== null)
     if (entries.length && entries.some((entry) => entry.credits > 0)) {
-      currentSGPA = calculateSGPA(entries, defaultScale?.decimalPrecision ?? 2)
+      currentSGPA = configuredSgpaMethods.size > 1
+        ? null
+        : configuredSgpaMethods.size === 1
+          ? calculateUniversitySGPA(
+            entries,
+            configuredCurrentSemester[0]!.sgpaMethod,
+            configuredCurrentSemester[0]!.decimalPrecision,
+          )
+          : calculateSGPA(entries, defaultScale?.decimalPrecision ?? 2)
     }
   }
 

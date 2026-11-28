@@ -74,7 +74,7 @@ test('core routes have no horizontal overflow at release screen sizes', async ({
   ]
   for (const viewport of sizes) {
     await page.setViewportSize(viewport)
-    for (const route of ['/', '/subjects', '/timetable', '/calendar', '/attendance', '/academics', '/performance', '/import', '/analytics', '/backup', '/settings']) {
+    for (const route of ['/', '/subjects', '/timetable', '/calendar', '/attendance', '/academics', '/performance', '/grading-configurations', '/import', '/analytics', '/backup', '/settings']) {
       await page.goto(route)
       await page.waitForTimeout(100)
       const overflow = await page.evaluate(() =>

@@ -13,7 +13,7 @@ export default function DashboardCharts({ attendance, marks }: DashboardChartsPr
     target: item.target,
   }))
   const marksData = marks
-    .filter((item) => item.enteredAssessments > 0)
+    .filter((item) => item.enteredAssessments > 0 && item.percentage !== null)
     .map((item) => ({
       name: item.subjectName,
       percentage: item.percentage,

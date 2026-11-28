@@ -17,6 +17,7 @@ export interface Subject extends BaseRecord {
   code: string
   facultyName: string
   credits: number
+  creditType?: 'graded' | 'audit' | 'mandatory_non_credit'
   kind: 'theory' | 'practical' | 'laboratory'
   attendanceTarget: number
   color: string
