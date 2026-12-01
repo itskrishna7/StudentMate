@@ -53,7 +53,7 @@ function AppShell() {
     localStorage.setItem('studentmate-theme', theme)
     document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute(
       'content',
-      theme === 'dark' ? '#101216' : '#f6f7fb',
+      theme === 'dark' ? '#11181c' : '#fbfcfd',
     )
   }, [theme])
 

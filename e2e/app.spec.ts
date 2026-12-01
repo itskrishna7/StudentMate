@@ -8,6 +8,39 @@ test('dashboard loads and navigation reaches settings', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
 })
 
+test('palette, Manrope typography, and colorful navigation icons work in both themes', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('studentmate-theme', 'light'))
+  await page.goto('/')
+  await page.evaluate(() => document.fonts.ready)
+
+  const light = await page.evaluate(() => ({
+    background: getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+    text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    font: getComputedStyle(document.body).fontFamily,
+    manropeLoaded: document.fonts.check('800 16px "Manrope Variable"'),
+    icon: getComputedStyle(document.querySelector('.sidebar .nav-item[href="/"] svg')!).color,
+    brandIcon: getComputedStyle(document.querySelector('.brand-mark svg')!).color,
+  }))
+  expect(light.background).toBe('#fbfcfd')
+  expect(light.text).toBe('#11181c')
+  expect(light.font).toContain('Manrope Variable')
+  expect(light.manropeLoaded).toBe(true)
+  expect(light.icon).toBe('rgb(91, 92, 226)')
+  expect(light.brandIcon).toBe('rgb(255, 255, 255)')
+
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click()
+  const dark = await page.evaluate(() => ({
+    background: getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+    text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    icon: getComputedStyle(document.querySelector('.sidebar .nav-item[href="/"] svg')!).color,
+    brandIcon: getComputedStyle(document.querySelector('.brand-mark svg')!).color,
+  }))
+  expect(dark.background).toBe('#11181c')
+  expect(dark.text).toBe('#fbfcfd')
+  expect(dark.icon).toBe('rgb(165, 180, 252)')
+  expect(dark.brandIcon).toBe('rgb(17, 24, 28)')
+})
+
 test('academic performance tracks completed semester results', async ({ page }) => {
   await page.goto('/performance')
   await page.getByLabel('Current semester').selectOption('3')
