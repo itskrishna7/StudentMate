@@ -79,4 +79,80 @@ describe('App', () => {
     expect(await screen.findByText('Examination attempt recorded.')).toBeInTheDocument()
     expect(await screen.findByText('32 / 100')).toBeInTheDocument()
   })
+
+  it('edits attendance for a selected subject and an earlier class date', async () => {
+    const now = new Date().toISOString()
+    await db.subjects.add({
+      id: 'attendance-history-subject',
+      semesterId: 'semester-1',
+      name: 'History Mathematics',
+      code: 'HM101',
+      facultyName: '',
+      credits: 4,
+      kind: 'theory',
+      attendanceTarget: 75,
+      color: '#4f46e5',
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+    await db.classSessions.bulkAdd([
+      {
+        id: 'attendance-history-session',
+        date: '2026-10-12',
+        timetableRuleId: 'history-rule',
+        subjectId: 'attendance-history-subject',
+        status: 'conducted',
+        notes: '',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'attendance-history-other-session',
+        date: '2026-10-11',
+        timetableRuleId: 'history-rule',
+        subjectId: 'attendance-history-subject',
+        status: 'conducted',
+        notes: '',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ])
+    await db.attendanceRecords.bulkAdd([
+      {
+        id: 'attendance-history-record',
+        sessionId: 'attendance-history-session',
+        subjectId: 'attendance-history-subject',
+        status: 'absent',
+        recordedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'attendance-history-other-record',
+        sessionId: 'attendance-history-other-session',
+        subjectId: 'attendance-history-subject',
+        status: 'present',
+        recordedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/attendance']}>
+        <App />
+      </MemoryRouter>,
+    )
+
+    const dateSelect = await screen.findByRole('combobox', { name: 'Attendance history date' })
+    fireEvent.change(dateSelect, { target: { value: '2026-10-12' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Attendance history status 1' }), { target: { value: 'present' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save change' }))
+
+    expect(await screen.findByText('Attendance updated for History Mathematics on 2026-10-12.')).toBeInTheDocument()
+    expect((await db.attendanceRecords.get('attendance-history-record'))?.status).toBe('present')
+    expect((await db.attendanceRecords.get('attendance-history-other-record'))?.status).toBe('present')
+    expect(await db.attendanceChangeLog.where('entityId').equals('attendance-history-record').count()).toBe(1)
+  })
 })

@@ -1296,6 +1296,10 @@ function AttendancePage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [extraSubjectId, setExtraSubjectId] = useState('')
+  const [historySubjectId, setHistorySubjectId] = useState('')
+  const [historyDate, setHistoryDate] = useState('')
+  const [historyStatusDrafts, setHistoryStatusDrafts] = useState<Record<string, AttendanceStatus | ''>>({})
+  const [savingHistorySessionId, setSavingHistorySessionId] = useState<string | null>(null)
 
   const refresh = async () => {
     const [subjectRows, ruleRows, sessionRows, allSessionRows, recordRows] = await Promise.all([
@@ -1406,6 +1410,52 @@ function AttendancePage() {
   const subjectSessions = (subjectId: string) => {
     return allSessions.filter((session) => session.subjectId === subjectId)
   }
+  const historySubjects = subjects.filter((subject) =>
+    allSessions.some((session) => session.subjectId === subject.id && session.status === 'conducted'),
+  )
+  const selectedHistorySubjectId = historySubjects.some((subject) => subject.id === historySubjectId)
+    ? historySubjectId
+    : historySubjects[0]?.id ?? ''
+  const historyDates = [...new Set(allSessions
+    .filter((session) => session.subjectId === selectedHistorySubjectId && session.status === 'conducted')
+    .map((session) => session.date))]
+    .sort((a, b) => b.localeCompare(a))
+  const selectedHistoryDate = historyDates.includes(historyDate) ? historyDate : historyDates[0] ?? ''
+  const selectedHistorySessions = allSessions
+    .filter((session) =>
+      session.subjectId === selectedHistorySubjectId &&
+      session.date === selectedHistoryDate &&
+      session.status === 'conducted',
+    )
+    .sort((a, b) => {
+      const ruleA = rules.find((rule) => rule.id === a.timetableRuleId)
+      const ruleB = rules.find((rule) => rule.id === b.timetableRuleId)
+      return (ruleA?.startTime ?? '').localeCompare(ruleB?.startTime ?? '')
+    })
+
+  const saveHistoricalAttendance = async (
+    session: ClassSession,
+    status: AttendanceStatus | '',
+  ) => {
+    if (!status) return
+    setError('')
+    setNotice('')
+    setSavingHistorySessionId(session.id)
+    try {
+      await markAttendance(session.id, session.subjectId, status)
+      setHistoryStatusDrafts((current) => {
+        const next = { ...current }
+        delete next[session.id]
+        return next
+      })
+      await refresh()
+      setNotice(`Attendance updated for ${subjects.find((subject) => subject.id === session.subjectId)?.name ?? 'subject'} on ${session.date}.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update historical attendance')
+    } finally {
+      setSavingHistorySessionId(null)
+    }
+  }
 
   return (
     <div className="page">
@@ -1421,6 +1471,76 @@ function AttendancePage() {
         <button className="present-button" type="button" onClick={() => bulkMark('present')}>Mark whole day present</button>
         <button className="absent-button" type="button" onClick={() => bulkMark('absent')}>Mark whole day absent</button>
         <button className="secondary-button" type="button" onClick={markSelectedDayAsHoliday} title="Applies to the selected date; existing attendance records are retained">Mark whole day holiday</button>
+      </section>
+
+      <section className="attendance-history">
+        <div className="section-heading">
+          <div><h2>Edit past attendance</h2><p>Select a subject and a previously recorded class date. Saving an edit keeps it in the attendance change history.</p></div>
+        </div>
+        {historySubjects.length === 0 ? (
+          <p className="muted-state">Recorded conducted classes will appear here so you can edit their attendance later.</p>
+        ) : (
+          <>
+            <div className="form-grid attendance-history-filters">
+              <label>Subject
+                <select aria-label="Attendance history subject" value={selectedHistorySubjectId} onChange={(event) => {
+                  setHistorySubjectId(event.target.value)
+                  setHistoryDate('')
+                }}>
+                  {historySubjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
+                </select>
+              </label>
+              <label>Class date
+                <select aria-label="Attendance history date" value={selectedHistoryDate} onChange={(event) => setHistoryDate(event.target.value)}>
+                  {historyDates.map((sessionDate) => <option key={sessionDate} value={sessionDate}>
+                    {new Date(`${sessionDate}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}
+                  </option>)}
+                </select>
+              </label>
+            </div>
+            <div className="attendance-history-sessions">
+              {selectedHistorySessions.map((session, index) => {
+                const record = records.find((item) => item.sessionId === session.id)
+                const rule = rules.find((item) => item.id === session.timetableRuleId)
+                const draftStatus = historyStatusDrafts[session.id]
+                const selectedStatus = draftStatus ?? record?.status ?? ''
+                const changed = selectedStatus !== '' && selectedStatus !== (record?.status ?? '')
+                return (
+                  <article className="attendance-history-session" key={session.id}>
+                    <div>
+                      <strong>{rule?.startTime ?? (session.timetableRuleId === 'extra' ? 'Extra class' : `Class ${index + 1}`)}</strong>
+                      <span>{record ? `Recorded: ${record.status}` : 'Attendance not marked yet'}</span>
+                    </div>
+                    <label>Attendance
+                      <select
+                        aria-label={`Attendance history status ${index + 1}`}
+                        value={selectedStatus}
+                        onChange={(event) => setHistoryStatusDrafts((current) => ({
+                          ...current,
+                          [session.id]: event.target.value as AttendanceStatus | '',
+                        }))}
+                      >
+                        <option value="">Choose status</option>
+                        <option value="present">Present</option>
+                        <option value="absent">Absent</option>
+                        <option value="extra">Extra</option>
+                        <option value="rescheduled">Rescheduled</option>
+                      </select>
+                    </label>
+                    <button
+                      className="primary-button"
+                      type="button"
+                      disabled={!changed || savingHistorySessionId === session.id}
+                      onClick={() => void saveHistoricalAttendance(session, selectedStatus)}
+                    >
+                      {savingHistorySessionId === session.id ? 'Saving…' : 'Save change'}
+                    </button>
+                  </article>
+                )
+              })}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="extra-row">

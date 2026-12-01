@@ -525,6 +525,17 @@ select option { background: var(--surface); color: var(--text); }
 .extra-row label { flex: 1; }
 .extra-row .secondary-button { flex: 0 0 auto; }
 .attendance-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(290px, .82fr); align-items: start; gap: 18px; }
+.attendance-history { min-width: 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-card); }
+.attendance-history .section-heading { margin-bottom: 14px; }
+.attendance-history .section-heading h2 { margin: 0; color: var(--text); font-size: 17px; font-weight: 600; }
+.attendance-history .section-heading p { margin: 5px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.attendance-history-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; margin-bottom: 14px; }
+.attendance-history-sessions { display: grid; gap: 8px; }
+.attendance-history-session { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, .8fr) auto; align-items: end; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.attendance-history-session > div { display: grid; gap: 4px; align-self: center; }
+.attendance-history-session strong { color: var(--text); font-size: 14px; font-weight: 600; }
+.attendance-history-session span { color: var(--muted); font-size: 12px; text-transform: capitalize; }
+.attendance-history-session .primary-button { min-height: 40px; }
 .session-list, .summary-list { min-width: 0; }
 .session-list h2, .summary-list h2 { margin: 0 0 13px; color: var(--text); font-size: 18px; font-weight: 600; }
 .muted-state { color: var(--muted); font-size: 14px; }
@@ -864,6 +875,9 @@ select option { background: var(--surface); color: var(--text); }
   .main-area { margin-left: 220px; }
   .page { padding-inline: 26px; }
   .attendance-layout { grid-template-columns: 1fr; }
+  .attendance-history-session { grid-template-columns: minmax(0, 1fr) auto; }
+  .attendance-history-session > label { grid-column: 1; }
+  .attendance-history-session > .primary-button { grid-column: 2; grid-row: 1 / span 2; }
   .summary-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .summary-list h2 { grid-column: 1 / -1; margin-bottom: 0; }
   .summary-card { margin: 0; }
@@ -934,6 +948,11 @@ select option { background: var(--surface); color: var(--text); }
   .date-picker { min-width: 0; width: 100%; }
   .attendance-toolbar { align-items: stretch; flex-direction: column; padding: 12px; }
   .attendance-toolbar > button { width: 100%; flex: auto; }
+  .attendance-history { padding: 14px; }
+  .attendance-history-filters { grid-template-columns: 1fr; }
+  .attendance-history-session { grid-template-columns: 1fr; align-items: stretch; }
+  .attendance-history-session > label, .attendance-history-session > .primary-button { grid-column: auto; grid-row: auto; }
+  .attendance-history-session > .primary-button { width: 100%; }
   .extra-row { align-items: stretch; flex-direction: column; padding: 14px; }
   .extra-row .secondary-button { width: 100%; }
   .session-card { grid-template-columns: 1fr; gap: 11px; }
